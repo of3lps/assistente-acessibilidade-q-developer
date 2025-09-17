@@ -63,7 +63,7 @@ graph TD
 
 ### 1. Clone o repositório
 ```bash
-git clone https://github.com/seu-usuario/assistente-acessibilidade-q-developer.git
+git clone https://github.com/of3lps/assistente-acessibilidade-q-developer.git
 cd assistente-acessibilidade-q-developer
 ```
 
@@ -246,9 +246,9 @@ Contribuições são bem-vindas! Por favor, leia as [diretrizes de contribuiçã
 
 ## 📞 Contato
 
-- **Desenvolvedor**: Seu Nome
-- **E-mail**: seu.email@exemplo.com
-- **LinkedIn**: [Seu LinkedIn](https://linkedin.com/in/seu-perfil)
+- **Desenvolvedor**: Luiz Felipe (of3lps)
+- **E-mail**: luizfmc12@gmail.com
+- **GitHub**: [of3lps](https://github.com/of3lps)
 
 ---
 

@@ -138,10 +138,10 @@ log "Criando diretório da aplicação..."
 mkdir -p $APP_DIR
 chown assistente:assistente $APP_DIR
 
-# Clonar repositório (substitua pela URL real)
+# Clonar repositório
 log "Clonando repositório da aplicação..."
 cd $APP_DIR
-git clone https://github.com/seu-usuario/assistente-acessibilidade-q-developer.git .
+git clone https://github.com/of3lps/assistente-acessibilidade-q-developer.git .
 chown -R assistente:assistente $APP_DIR
 
 # Configurar ambiente Python
