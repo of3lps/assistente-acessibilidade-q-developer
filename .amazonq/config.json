@@ -1,0 +1,75 @@
+{
+  "version": "1.0",
+  "project": {
+    "name": "assistente-acessibilidade-visual",
+    "description": "Sistema de IA para acessibilidade visual usando detecção de objetos e síntese de voz",
+    "type": "ai-accessibility-assistant",
+    "tags": ["q-developer-quest-tdc-2025", "accessibility", "computer-vision", "ai", "yolo", "tts"]
+  },
+  "amazonq": {
+    "features": {
+      "codeGeneration": {
+        "enabled": true,
+        "languages": ["python"],
+        "frameworks": ["opencv", "ultralytics", "pytorch", "numpy"],
+        "preferences": {
+          "codeStyle": "black",
+          "maxLineLength": 88,
+          "useTypeHints": true,
+          "useDocstrings": true,
+          "preferDataclasses": true
+        }
+      },
+      "codeReview": {
+        "enabled": true,
+        "autoReview": true,
+        "securityScan": true,
+        "performanceAnalysis": true,
+        "accessibilityCheck": true
+      },
+      "testing": {
+        "enabled": true,
+        "framework": "pytest",
+        "coverage": {
+          "enabled": true,
+          "threshold": 80
+        },
+        "types": ["unit", "integration", "e2e"]
+      },
+      "documentation": {
+        "enabled": true,
+        "autoGenerate": true,
+        "formats": ["markdown", "docstring"],
+        "includeExamples": true
+      },
+      "infrastructure": {
+        "enabled": true,
+        "provider": "aws",
+        "iac": "terraform",
+        "services": ["ec2", "s3", "cloudwatch", "alb"]
+      }
+    },
+    "mcp": {
+      "servers": [
+        {
+          "name": "filesystem-mcp",
+          "type": "filesystem",
+          "config": {
+            "allowedPaths": [
+              "src/",
+              "tests/",
+              "docs/",
+              "infrastructure/",
+              ".github/"
+            ],
+            "permissions": {
+              "read": true,
+              "write": true,
+              "execute": false
+            }
+          }
+        }
+      ]
+    }
+  }
+}

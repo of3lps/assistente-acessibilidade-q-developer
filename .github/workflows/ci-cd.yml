@@ -1,0 +1,323 @@
+name: CI/CD Pipeline - Assistente de Acessibilidade Visual
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  AWS_REGION: us-east-1
+  PYTHON_VERSION: '3.8'
+
+jobs:
+  test:
+    name: Testes Automatizados
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout código
+      uses: actions/checkout@v4
+      
+    - name: Configurar Python ${{ env.PYTHON_VERSION }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        
+    - name: Cache dependências pip
+      uses: actions/cache@v3
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+          
+    - name: Instalar dependências
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pytest-xvfb  # Para testes com interface gráfica
+        
+    - name: Executar testes unitários
+      run: |
+        python -m pytest tests/ -v --cov=src --cov-report=xml --cov-report=html
+        
+    - name: Upload cobertura para Codecov
+      uses: codecov/codecov-action@v3
+      with:
+        file: ./coverage.xml
+        flags: unittests
+        name: codecov-umbrella
+        
+    - name: Análise de código com flake8
+      run: |
+        flake8 src/ --count --select=E9,F63,F7,F82 --show-source --statistics
+        flake8 src/ --count --exit-zero --max-complexity=10 --max-line-length=88 --statistics
+        
+    - name: Verificação de tipos com mypy
+      run: |
+        mypy src/ --ignore-missing-imports
+        
+    - name: Formatação de código com black
+      run: |
+        black --check src/ tests/
+
+  security:
+    name: Análise de Segurança
+    runs-on: ubuntu-latest
+    needs: test
+    
+    steps:
+    - name: Checkout código
+      uses: actions/checkout@v4
+      
+    - name: Executar Bandit (análise de segurança)
+      run: |
+        pip install bandit
+        bandit -r src/ -f json -o bandit-report.json || true
+        
+    - name: Verificar vulnerabilidades em dependências
+      run: |
+        pip install safety
+        safety check --json --output safety-report.json || true
+        
+    - name: Upload relatórios de segurança
+      uses: actions/upload-artifact@v3
+      with:
+        name: security-reports
+        path: |
+          bandit-report.json
+          safety-report.json
+
+  build:
+    name: Build e Validação
+    runs-on: ubuntu-latest
+    needs: [test, security]
+    
+    steps:
+    - name: Checkout código
+      uses: actions/checkout@v4
+      
+    - name: Configurar Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        
+    - name: Instalar dependências
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        
+    - name: Validar estrutura do projeto
+      run: |
+        python -c "
+        import os
+        required_files = [
+            'src/assistente_acessibilidade.py',
+            'requirements.txt',
+            'README.md',
+            'infrastructure/main.tf'
+        ]
+        for file in required_files:
+            assert os.path.exists(file), f'Arquivo obrigatório não encontrado: {file}'
+        print('✅ Estrutura do projeto validada')
+        "
+        
+    - name: Testar importação dos módulos
+      run: |
+        cd src
+        python -c "
+        try:
+            from assistente_acessibilidade import AccessibilityAssistant, ObjectDetector, VoiceAssistant
+            print('✅ Módulos importados com sucesso')
+        except ImportError as e:
+            print(f'❌ Erro na importação: {e}')
+            exit(1)
+        "
+
+  terraform-validate:
+    name: Validação Terraform
+    runs-on: ubuntu-latest
+    needs: build
+    
+    steps:
+    - name: Checkout código
+      uses: actions/checkout@v4
+      
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v2
+      with:
+        terraform_version: 1.5.0
+        
+    - name: Terraform Format Check
+      run: |
+        cd infrastructure
+        terraform fmt -check
+        
+    - name: Terraform Init
+      run: |
+        cd infrastructure
+        terraform init -backend=false
+        
+    - name: Terraform Validate
+      run: |
+        cd infrastructure
+        terraform validate
+        
+    - name: Terraform Plan (Dry Run)
+      run: |
+        cd infrastructure
+        terraform plan -var="key_pair_name=dummy" -out=tfplan
+        
+    - name: Upload Terraform Plan
+      uses: actions/upload-artifact@v3
+      with:
+        name: terraform-plan
+        path: infrastructure/tfplan
+
+  deploy-dev:
+    name: Deploy Desenvolvimento
+    runs-on: ubuntu-latest
+    needs: [build, terraform-validate]
+    if: github.ref == 'refs/heads/develop'
+    environment: development
+    
+    steps:
+    - name: Checkout código
+      uses: actions/checkout@v4
+      
+    - name: Configurar AWS CLI
+      uses: aws-actions/configure-aws-credentials@v2
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ env.AWS_REGION }}
+        
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v2
+      with:
+        terraform_version: 1.5.0
+        
+    - name: Deploy infraestrutura (Dev)
+      run: |
+        cd infrastructure
+        terraform init
+        terraform workspace select dev || terraform workspace new dev
+        terraform plan -var="environment=dev" -var="key_pair_name=${{ secrets.KEY_PAIR_NAME }}"
+        terraform apply -auto-approve -var="environment=dev" -var="key_pair_name=${{ secrets.KEY_PAIR_NAME }}"
+        
+    - name: Aguardar inicialização da instância
+      run: |
+        echo "Aguardando inicialização da instância..."
+        sleep 300  # 5 minutos
+        
+    - name: Verificar saúde da aplicação
+      run: |
+        INSTANCE_IP=$(cd infrastructure && terraform output -raw instance_public_ip)
+        echo "Verificando saúde da aplicação em: $INSTANCE_IP"
+        
+        # Aguardar até 10 minutos pela aplicação ficar disponível
+        for i in {1..20}; do
+          if curl -f "http://$INSTANCE_IP/health" > /dev/null 2>&1; then
+            echo "✅ Aplicação está saudável!"
+            break
+          else
+            echo "Tentativa $i/20: Aplicação ainda não está disponível..."
+            sleep 30
+          fi
+        done
+
+  deploy-prod:
+    name: Deploy Produção
+    runs-on: ubuntu-latest
+    needs: [build, terraform-validate]
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    
+    steps:
+    - name: Checkout código
+      uses: actions/checkout@v4
+      
+    - name: Configurar AWS CLI
+      uses: aws-actions/configure-aws-credentials@v2
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PROD }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PROD }}
+        aws-region: ${{ env.AWS_REGION }}
+        
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v2
+      with:
+        terraform_version: 1.5.0
+        
+    - name: Deploy infraestrutura (Prod)
+      run: |
+        cd infrastructure
+        terraform init
+        terraform workspace select prod || terraform workspace new prod
+        terraform plan -var="environment=prod" -var="instance_type=g4dn.2xlarge" -var="key_pair_name=${{ secrets.KEY_PAIR_NAME_PROD }}"
+        terraform apply -auto-approve -var="environment=prod" -var="instance_type=g4dn.2xlarge" -var="key_pair_name=${{ secrets.KEY_PAIR_NAME_PROD }}"
+        
+    - name: Aguardar inicialização da instância
+      run: |
+        echo "Aguardando inicialização da instância de produção..."
+        sleep 600  # 10 minutos para produção
+        
+    - name: Verificar saúde da aplicação
+      run: |
+        ALB_DNS=$(cd infrastructure && terraform output -raw load_balancer_dns)
+        echo "Verificando saúde da aplicação em: $ALB_DNS"
+        
+        # Aguardar até 15 minutos pela aplicação ficar disponível
+        for i in {1..30}; do
+          if curl -f "http://$ALB_DNS/health" > /dev/null 2>&1; then
+            echo "✅ Aplicação de produção está saudável!"
+            break
+          else
+            echo "Tentativa $i/30: Aplicação ainda não está disponível..."
+            sleep 30
+          fi
+        done
+        
+    - name: Executar testes de fumaça
+      run: |
+        ALB_DNS=$(cd infrastructure && terraform output -raw load_balancer_dns)
+        
+        # Teste básico de conectividade
+        curl -f "http://$ALB_DNS/health"
+        
+        # Teste de latência
+        RESPONSE_TIME=$(curl -o /dev/null -s -w '%{time_total}' "http://$ALB_DNS/health")
+        echo "Tempo de resposta: ${RESPONSE_TIME}s"
+        
+        # Verificar se o tempo de resposta é aceitável (< 5s)
+        if (( $(echo "$RESPONSE_TIME < 5.0" | bc -l) )); then
+          echo "✅ Latência aceitável"
+        else
+          echo "❌ Latência muito alta: ${RESPONSE_TIME}s"
+          exit 1
+        fi
+
+  notify:
+    name: Notificações
+    runs-on: ubuntu-latest
+    needs: [deploy-dev, deploy-prod]
+    if: always()
+    
+    steps:
+    - name: Notificar sucesso
+      if: needs.deploy-dev.result == 'success' || needs.deploy-prod.result == 'success'
+      run: |
+        echo "🎉 Deploy realizado com sucesso!"
+        echo "Ambiente: ${{ github.ref == 'refs/heads/main' && 'Produção' || 'Desenvolvimento' }}"
+        echo "Commit: ${{ github.sha }}"
+        echo "Autor: ${{ github.actor }}"
+        
+    - name: Notificar falha
+      if: needs.deploy-dev.result == 'failure' || needs.deploy-prod.result == 'failure'
+      run: |
+        echo "❌ Falha no deploy!"
+        echo "Ambiente: ${{ github.ref == 'refs/heads/main' && 'Produção' || 'Desenvolvimento' }}"
+        echo "Commit: ${{ github.sha }}"
+        echo "Autor: ${{ github.actor }}"
+        exit 1
